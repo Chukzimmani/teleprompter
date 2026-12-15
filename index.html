@@ -30,7 +30,9 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 #camera{display:flex;justify-content:center;background:#000}
 #stage{position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);overflow:hidden;background:#111}
 #preview{width:100%;height:100%;object-fit:cover}
-#preview.mirror{transform:scaleX(-1)}
+#fx{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#preview.mirror,#fx.mirror{transform:scaleX(-1)}
+#note{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 112px);margin:0;padding:10px 14px;border-radius:12px;background:rgba(0,0,0,.75);font-size:15px;text-align:center}
 #prompt{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translateX(-50%);overflow:hidden;background:rgba(0,0,0,.6);border-radius:14px;touch-action:none;user-select:none;-webkit-user-select:none}
 #words{position:absolute;left:0;right:0;top:0;padding:0 16px;text-align:center;font-weight:600;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;will-change:transform}
 #marker{position:absolute;left:0;width:5px;background:var(--amber);border-radius:0 4px 4px 0}
@@ -48,7 +50,8 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 .pick{display:grid;grid-template-columns:104px 1fr;align-items:center;font-size:15px}
 .pick .row{gap:8px}.pick button{padding:0 6px;min-height:44px}
 #mic{width:100%;min-width:0;height:44px;border:1px solid var(--line);border-radius:12px;background:#2b2b30;padding:0 10px}
-#active{margin:0;color:var(--dim);font-size:14px;min-height:1.45em;font-variant-numeric:tabular-nums}
+#tab-camera{max-height:34dvh;grid-auto-rows:max-content;overflow-y:auto;overscroll-behavior:contain}
+#active{margin:0;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
 #settings label{display:grid;grid-template-columns:1fr auto;font-size:15px}
 #settings output{color:var(--amber);font-variant-numeric:tabular-nums}
 #settings input{grid-column:1/-1;width:100%;height:34px;margin:0;accent-color:var(--amber)}
@@ -73,9 +76,11 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 <section id="camera" class="screen" hidden>
   <div id="stage">
     <video id="preview" autoplay playsinline muted></video>
+    <canvas id="fx" hidden></canvas>
     <div id="prompt"><div id="words"></div><div id="marker"></div></div>
     <div id="count" aria-live="assertive" hidden></div>
     <div id="clock" hidden>0:00</div>
+    <p id="note" role="status" hidden></p>
   </div>
   <div id="bar">
     <button id="back">Script</button>
@@ -92,13 +97,14 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
     <label>Countdown <output id="o-delay"></output><input id="delay" type="range" min="0" max="10" step="1"></label>
     </div>
     <div id="tab-camera" hidden>
+      <label>Depth (background blur) <output id="o-depth"></output><input id="depth" type="range" min="0" max="100" step="5"></label>
+      <p id="active"></p>
       <div class="pick"><span>Camera</span><div class="row" data-set="facing"><button data-v="user">Front</button><button data-v="environment">Back</button></div></div>
       <div class="pick"><span>Quality</span><div class="row" data-set="quality"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="2160">4K</button></div></div>
       <div class="pick"><span>Frame rate</span><div class="row" data-set="fps"><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
       <div class="pick" id="mic-row" hidden><span>Microphone</span><select id="mic" aria-label="Microphone"></select></div>
       <div class="pick" id="light-row" hidden><span>Light</span><div class="row"><button id="light" aria-pressed="false">Off</button></div></div>
       <label id="zoom-row" hidden>Zoom <output id="o-zoom"></output><input id="zoom" type="range"></label>
-      <p id="active" role="status"></p>
     </div>
     <div class="row"><button id="test">Test scroll</button><button id="done" class="main">Done</button></div>
   </div>
@@ -115,7 +121,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 'use strict';
 const $ = id => document.getElementById(id);
 const KEY = 'teleprompter-v1';
-const defaults = {script:'', wpm:140, size:28, width:80, height:30, delay:3, facing:'user', quality:1080, fps:30, mic:''};
+const defaults = {script:'', wpm:140, size:28, width:80, height:30, delay:3, facing:'user', quality:1080, fps:30, mic:'', depth:0};
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
 const state = Object.assign({}, defaults, saved);
@@ -223,10 +229,11 @@ async function openCamera() {
   opening = false; $('open').disabled = false;
 }
 async function startStream() {
-  const h = state.quality;
+  const h = state.depth ? Math.min(state.quality, 1080) : state.quality;
+  const fps = state.depth ? Math.min(state.fps, 30) : state.fps;
   // Phones rotate this to a tall picture when held upright.
   const ask = mic => navigator.mediaDevices.getUserMedia({
-    video: {facingMode:{ideal:state.facing}, width:{ideal:h * 16 / 9}, height:{ideal:h}, frameRate:{ideal:state.fps}},
+    video: {facingMode:{ideal:state.facing}, width:{ideal:h * 16 / 9}, height:{ideal:h}, frameRate:{ideal:fps}},
     audio: Object.assign({echoCancellation:false}, mic ? {deviceId:{exact:mic}} : {})
   });
   try { stream = await ask(state.mic); }
@@ -239,7 +246,9 @@ async function startStream() {
 function attach() {
   const v = $('preview');
   v.srcObject = stream;
-  v.classList.toggle('mirror', state.facing === 'user');
+  for (const e of [v, $('fx')]) e.classList.toggle('mirror', state.facing === 'user');
+  if (blur) blur.reset();
+  setDepth();
   v.play().catch(() => {});
   cameraPanel();
 }
@@ -267,23 +276,79 @@ async function cameraPanel() {
     $('mic-row').hidden = mics.length < 2;
   } catch (e) {}
 }
+/* ---------- Depth: blurs everything except the person ---------- */
+let blur = null, blurLoading = null, looping = false, ticks = 0, tickFrom = 0, depthFps = 0;
+function note(text, seconds) {
+  clearTimeout(note.timer);
+  $('note').textContent = text; $('note').hidden = !text;
+  if (seconds) note.timer = setTimeout(() => note(''), seconds * 1000);
+}
+const depthText = () => { $('depth').value = state.depth; $('o-depth').textContent = state.depth ? state.depth + '%' : 'Off'; };
+function depthOff(message) {
+  state.depth = 0; persist(); depthText(); $('fx').hidden = true;
+  note(message, 6);
+}
+async function setDepth() {
+  depthText();
+  if (!state.depth) { $('fx').hidden = true; $('rec').disabled = mode === 'saving'; return; }
+  if (!blur) {
+    $('rec').disabled = true;
+    note('Getting depth ready. The first time can take a minute.');
+    try {
+      blurLoading = blurLoading || import('./depth/blur.js').then(m => m.createBlur($('fx')));
+      blur = await blurLoading;
+      note('');
+    } catch (e) {
+      console.error(e);
+      blurLoading = null; depthOff('Depth could not start on this phone, so it is off.');
+    }
+    $('rec').disabled = mode === 'saving';
+  }
+  if (blur && state.depth && !looping) { looping = true; ticks = depthFps = 0; tickFrom = performance.now(); nextFrame(); }
+}
+function nextFrame() {
+  const v = $('preview');
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(drawDepth); else requestAnimationFrame(drawDepth);
+}
+function drawDepth() {
+  if (!state.depth || !stream || !blur) { looping = false; return; }
+  const v = $('preview'), fx = $('fx');
+  if (mode === 'recording' && v.videoWidth && v.videoWidth !== fx.width) stop();   // the phone was turned round
+  else {
+    try { blur.render(v, state.depth); if (v.videoWidth) fx.hidden = false; }
+    catch (e) { console.error(e); looping = false; if (mode === 'recording') stop(); depthOff('Depth stopped working, so it is off.'); return; }
+  }
+  ticks++;
+  const now = performance.now();
+  if (now - tickFrom >= 1000) { depthFps = Math.round(ticks * 1000 / (now - tickFrom)); ticks = 0; tickFrom = now; showActive(); }
+  nextFrame();
+}
+$('fx').addEventListener('webglcontextlost', () => {
+  blur = blurLoading = null;
+  $('fx').replaceWith($('fx').cloneNode());
+  if (mode === 'recording') stop();
+  depthOff('Depth stopped working, so it is off.');
+});
 const zoomText = () => { $('o-zoom').textContent = (+$('zoom').value).toFixed(1) + 'x'; };
 function showActive() {
   const t = videoTrack(), v = $('preview');
   if (!t || !v.videoWidth || switching) return;
   const f = Math.round(t.getSettings().frameRate || 0);
-  $('active').textContent = (refused ? 'That setting was not accepted. ' : '') + 'Your phone is giving ' + v.videoWidth + ' x ' + v.videoHeight + (f ? ' at ' + f + ' fps' : '');
+  $('active').textContent = (refused ? 'That setting was not accepted. ' : '') + 'Your phone is giving ' + v.videoWidth + ' x ' + v.videoHeight + (f ? ' at ' + f + ' fps' : '')
+    + (state.depth && depthFps ? '. Depth is running at ' + depthFps + ' fps.' : '')
+    + (state.depth && (state.quality > 1080 || state.fps > 30) ? ' Depth works at up to 1080p and 30 fps.' : '');
 }
+const restartCamera = () => change('', null);   // same settings, fresh stream
 async function change(key, value) {
-  if (switching || mode !== 'idle' || state[key] === value) return;
+  if (switching || mode !== 'idle' || (key && state[key] === value)) return;
   const before = state[key];
-  switching = true; state[key] = value;
+  switching = true; if (key) state[key] = value;
   $('active').textContent = 'Changing camera settings';
   let failed = false;
   const restart = () => { stream && stream.getTracks().forEach(t => t.stop()); stream = null; return startStream(); };
   try { await restart(); }
   catch (e) {
-    failed = true; state[key] = before;
+    failed = true; if (key) state[key] = before;
     try { await restart(); } catch (e2) {
       switching = false; $('settings').hidden = true; tab('script'); closeCamera(); show('edit');
       showError('The camera stopped. Tap Open camera to start it again.');
@@ -296,7 +361,7 @@ async function change(key, value) {
 }
 function closeCamera() {
   if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = null; $('preview').srcObject = null;
+  stream = null; $('preview').srcObject = null; $('fx').hidden = true; note('');
   if (wake) { wake.release().catch(() => {}); wake = null; }
 }
 async function keepAwake() {
@@ -314,7 +379,7 @@ function setMode(m) {
   $('count').hidden = m !== 'counting';
 }
 function begin() {
-  if (switching) return;
+  if (switching || $('rec').disabled) return;
   tab('script');
   $('settings').hidden = true; rewind();
   let n = state.delay;
@@ -330,7 +395,9 @@ function record() {
   const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
   const chunks = [];
   try {
-    recorder = new MediaRecorder(stream, Object.assign({videoBitsPerSecond:({720:6e6, 1080:12e6, 2160:35e6}[state.quality] || 12e6) * (state.fps > 30 ? 1.5 : 1), audioBitsPerSecond:192e3}, type ? {mimeType:type} : {}));
+    const source = state.depth && blur && !$('fx').hidden
+      ? new MediaStream([...$('fx').captureStream(30).getVideoTracks(), ...stream.getAudioTracks()]) : stream;
+    recorder = new MediaRecorder(source, Object.assign({videoBitsPerSecond:({720:6e6, 1080:12e6, 2160:35e6}[state.quality] || 12e6) * (state.fps > 30 ? 1.5 : 1), audioBitsPerSecond:192e3}, type ? {mimeType:type} : {}));
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => finish(chunks);
     recorder.start();
@@ -408,6 +475,18 @@ $('zoom').addEventListener('input', () => {
   zoomText();
   const t = videoTrack();
   if (t) t.applyConstraints({advanced:[{zoom:+$('zoom').value}]}).catch(() => {});
+});
+$('depth').addEventListener('input', e => {
+  const was = state.depth;
+  state.depth = +e.target.value; depthText();
+  if (!was && state.depth) setDepth();
+  if (!state.depth) $('fx').hidden = true;
+});
+$('depth').addEventListener('change', () => {
+  persist();
+  const t = videoTrack(), s = t ? t.getSettings() : {};
+  const big = Math.min(s.width || 0, s.height || 0) > 1080 || s.frameRate > 31;
+  if (state.depth ? big : state.quality > 1080 || state.fps > 30) restartCamera(); else showActive();
 });
 $('light').onclick = async () => {
   const on = $('light').getAttribute('aria-pressed') !== 'true', t = videoTrack();
