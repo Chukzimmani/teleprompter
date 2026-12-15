@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Teleprompter">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0b0b0c">
+<title>Teleprompter</title>
+<style>
+:root{--bg:#0b0b0c;--panel:#19191c;--line:#34343a;--text:#f5f3ee;--dim:#a9a6a0;--amber:#ffb627;--red:#f0443a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:17px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,textarea,input{font:inherit;color:inherit}
+button{border:0;border-radius:14px;min-height:48px;padding:0 18px;background:var(--panel);font-weight:600;touch-action:manipulation}
+button.main{background:var(--amber);color:#191200}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.screen{position:fixed;inset:0;height:100dvh}
+
+#edit{display:flex;flex-direction:column;gap:12px;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+#edit h1{font-size:24px;margin:0}
+#script{flex:1;min-height:0;width:100%;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:14px;font-size:18px}
+#script::placeholder{color:var(--dim)}
+#estimate{color:var(--dim);font-size:15px;margin:0;font-variant-numeric:tabular-nums}
+#error{background:#3a1715;border-radius:12px;padding:12px 14px;margin:0;font-size:15px}
+
+#camera{display:flex;justify-content:center;background:#000}
+#stage{position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);overflow:hidden;background:#111}
+#preview{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#prompt{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translateX(-50%);overflow:hidden;background:rgba(0,0,0,.6);border-radius:14px;touch-action:none;user-select:none;-webkit-user-select:none}
+#words{position:absolute;left:0;right:0;top:0;padding:0 16px;text-align:center;font-weight:600;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;will-change:transform}
+#marker{position:absolute;left:0;width:5px;background:var(--amber);border-radius:0 4px 4px 0}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:130px;font-weight:700;text-shadow:0 2px 24px #000;pointer-events:none}
+#clock{position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom) + 112px);background:var(--red);border-radius:9px;padding:3px 10px;font-weight:600;font-variant-numeric:tabular-nums}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-around;padding:12px 12px calc(env(safe-area-inset-bottom) + 14px);background:linear-gradient(transparent,rgba(0,0,0,.75))}
+#bar button:not(#rec){background:rgba(25,25,28,.85);min-width:96px}
+#rec{width:76px;height:76px;padding:0;border-radius:50%;background:transparent;border:4px solid #fff;display:grid;place-items:center}
+#rec i{width:56px;height:56px;border-radius:50%;background:var(--red);transition:all .15s}
+#rec.on i{width:28px;height:28px;border-radius:7px}
+#settings{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-radius:20px 20px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 18px);display:grid;gap:12px}
+#settings label{display:grid;grid-template-columns:1fr auto;font-size:15px}
+#settings output{color:var(--amber);font-variant-numeric:tabular-nums}
+#settings input{grid-column:1/-1;width:100%;height:34px;margin:0;accent-color:var(--amber)}
+
+#review{display:flex;flex-direction:column;gap:12px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+#playback{flex:1;min-height:0;width:100%;background:#000;border-radius:14px;object-fit:contain}
+#info{margin:0;color:var(--dim);font-size:15px;text-align:center}
+.row{display:flex;gap:12px}.row button{flex:1}
+@media (prefers-reduced-motion:reduce){#rec i{transition:none}}
+</style>
+</head>
+<body>
+
+<main id="edit" class="screen">
+  <h1>Teleprompter</h1>
+  <textarea id="script" aria-label="Your script" placeholder="Paste or type your script here"></textarea>
+  <p id="estimate"></p>
+  <p id="error" role="alert" hidden></p>
+  <button id="open" class="main">Open camera</button>
+</main>
+
+<section id="camera" class="screen" hidden>
+  <div id="stage">
+    <video id="preview" autoplay playsinline muted></video>
+    <div id="prompt"><div id="words"></div><div id="marker"></div></div>
+    <div id="count" aria-live="assertive" hidden></div>
+    <div id="clock" hidden>0:00</div>
+  </div>
+  <div id="bar">
+    <button id="back">Script</button>
+    <button id="rec" aria-label="Start recording"><i></i></button>
+    <button id="adjust">Adjust</button>
+  </div>
+  <div id="settings" hidden>
+    <label>Speed <output id="o-wpm"></output><input id="wpm" type="range" min="70" max="240" step="5"></label>
+    <label>Text size <output id="o-size"></output><input id="size" type="range" min="18" max="48" step="1"></label>
+    <label>Box width <output id="o-width"></output><input id="width" type="range" min="50" max="96" step="2"></label>
+    <label>Box height <output id="o-height"></output><input id="height" type="range" min="15" max="60" step="1"></label>
+    <label>Countdown <output id="o-delay"></output><input id="delay" type="range" min="0" max="10" step="1"></label>
+    <div class="row"><button id="test">Test scroll</button><button id="done" class="main">Done</button></div>
+  </div>
+</section>
+
+<section id="review" class="screen" hidden>
+  <video id="playback" controls playsinline></video>
+  <p id="info"></p>
+  <button id="save" class="main">Save or share video</button>
+  <div class="row"><button id="retake">Record again</button><button id="toscript">Edit script</button></div>
+</section>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const KEY = 'teleprompter-v1';
+const defaults = {script:'', wpm:140, size:28, width:80, height:30, delay:3};
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+const state = Object.assign({}, defaults, saved);
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+const units = {wpm:' words/min', size:' px', width:'%', height:'%', delay:' s'};
+let stream = null, recorder = null, file = null, url = null, wake = null;
+let mode = 'idle';            // idle, counting, recording, saving
+let pos = 0, maxPos = 0, scrolling = false, dragging = false, last = 0;
+let startedAt = 0, clockTimer = 0, countTimer = 0, opening = false;
+
+const wordCount = () => (state.script.match(/\S+/g) || []).length;
+const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+function show(id) { for (const s of ['edit','camera','review']) $(s).hidden = s !== id; }
+function showError(text) { $('error').textContent = text; $('error').hidden = !text; }
+function estimate() {
+  const n = wordCount();
+  $('estimate').textContent = n
+    ? n + (n === 1 ? ' word' : ' words') + ', about ' + mmss(Math.ceil(n / state.wpm * 60)) + ' at ' + state.wpm + ' words per minute'
+    : 'Your script is kept on this phone only.';
+}
+
+/* ---------- Prompter ---------- */
+function layout() {
+  for (const k in units) { $(k).value = state[k]; $('o-' + k).textContent = state[k] + units[k]; }
+  $('prompt').style.width = state.width + '%';
+  $('prompt').style.height = state.height + '%';
+  $('words').style.fontSize = state.size + 'px';
+  $('words').textContent = state.script.trim();
+  const ratio = maxPos ? pos / maxPos : 0;
+  maxPos = $('words').offsetHeight;
+  pos = ratio * maxPos;
+  $('marker').style.top = readLine() + 'px';
+  $('marker').style.height = state.size * 1.35 + 'px';
+  place();
+  estimate();
+}
+const readLine = () => Math.min(state.size * 0.8, $('prompt').clientHeight * 0.25);
+function place() { $('words').style.transform = 'translateY(' + (readLine() - pos) + 'px)'; }
+function frame(now) {
+  if (!scrolling) return;
+  const dt = Math.min((now - last) / 1000, 0.1);
+  last = now;
+  if (!dragging) {
+    pos += maxPos / Math.max(wordCount() / state.wpm * 60, 1) * dt;
+    if (pos >= maxPos) { pos = maxPos; scrolling = false; }
+    place();
+  }
+  if (scrolling) requestAnimationFrame(frame);
+}
+function scroll(on) {
+  if (on === scrolling) return;
+  scrolling = on;
+  if (on) { last = performance.now(); requestAnimationFrame(frame); }
+  $('test').textContent = on ? 'Stop test' : 'Test scroll';
+}
+function rewind() { scroll(false); pos = 0; place(); }
+
+let dragY = 0, moved = 0;
+$('prompt').addEventListener('pointerdown', e => {
+  dragging = true; dragY = e.clientY; moved = 0;
+  $('prompt').setPointerCapture(e.pointerId);
+});
+$('prompt').addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const d = e.clientY - dragY; dragY = e.clientY; moved += Math.abs(d);
+  if (moved > 6) { pos = Math.max(0, Math.min(maxPos, pos - d)); place(); }
+});
+function drop(e) {
+  if (!dragging) return;
+  dragging = false;
+  if (e.type === 'pointerup' && moved <= 6 && mode === 'recording') scroll(!scrolling);
+}
+$('prompt').addEventListener('pointerup', drop);
+$('prompt').addEventListener('pointercancel', drop);
+
+/* ---------- Camera ---------- */
+async function openCamera() {
+  if (opening) return;
+  showError('');
+  if (!wordCount()) { showError('Add your script first.'); $('script').focus(); return; }
+  if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+    showError('The camera only works when this page is opened from an https web address in an up-to-date browser. Opening the file directly will not work.');
+    return;
+  }
+  opening = true; $('open').disabled = true;
+  try {
+    if (!stream || stream.getTracks().some(t => t.readyState !== 'live')) {
+      closeCamera();
+      // Phones rotate this to 1080 x 1920 when held upright.
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {facingMode:'user', width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30}},
+        audio: {echoCancellation:false}
+      });
+      stream.getTracks().forEach(t => t.addEventListener('ended', () => { if (mode === 'recording') stop(); }));
+    }
+    $('preview').srcObject = stream;
+    show('camera');
+    setMode('idle');
+    layout(); rewind();
+    $('preview').play().catch(() => {});
+    keepAwake();
+  } catch (e) {
+    show('edit');
+    showError(e.name === 'NotAllowedError'
+      ? 'Camera or microphone access was refused. Allow both for this website in your browser settings, then try again.'
+      : e.name === 'NotFoundError' ? 'No camera or microphone was found.'
+      : 'The camera could not start. Close other apps that use it, then try again.');
+  }
+  opening = false; $('open').disabled = false;
+}
+function closeCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('preview').srcObject = null;
+  if (wake) { wake.release().catch(() => {}); wake = null; }
+}
+async function keepAwake() {
+  try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+
+/* ---------- Recording ---------- */
+function setMode(m) {
+  mode = m;
+  $('rec').classList.toggle('on', m === 'recording' || m === 'counting');
+  $('rec').setAttribute('aria-label', m === 'recording' ? 'Stop recording' : m === 'counting' ? 'Cancel countdown' : 'Start recording');
+  $('rec').disabled = m === 'saving';
+  $('back').style.visibility = $('adjust').style.visibility = m === 'idle' ? '' : 'hidden';
+  $('clock').hidden = m !== 'recording';
+  $('count').hidden = m !== 'counting';
+}
+function begin() {
+  $('settings').hidden = true; rewind();
+  let n = state.delay;
+  if (!n) return record();
+  setMode('counting'); $('count').textContent = n;
+  countTimer = setInterval(() => {
+    if (--n) $('count').textContent = n;
+    else { clearInterval(countTimer); record(); }
+  }, 1000);
+}
+function cancelCount() { clearInterval(countTimer); setMode('idle'); }
+function record() {
+  const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+  const chunks = [];
+  try {
+    recorder = new MediaRecorder(stream, Object.assign({videoBitsPerSecond:12e6, audioBitsPerSecond:192e3}, type ? {mimeType:type} : {}));
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => finish(chunks);
+    recorder.start();
+  } catch (e) {
+    setMode('idle'); closeCamera(); show('edit');
+    showError('Recording could not start in this browser. Update your phone, then try again.');
+    return;
+  }
+  startedAt = Date.now();
+  $('clock').textContent = '0:00';
+  clockTimer = setInterval(() => { $('clock').textContent = mmss((Date.now() - startedAt) / 1000); }, 250);
+  setMode('recording'); scroll(true);
+}
+function stop() {
+  if (mode !== 'recording') return;
+  clearInterval(clockTimer); scroll(false); setMode('saving');
+  if (recorder.state !== 'inactive') recorder.stop();
+}
+function finish(chunks) {
+  clearInterval(clockTimer); scroll(false);
+  const type = (recorder.mimeType || 'video/mp4').split(';')[0];
+  const blob = new Blob(chunks, {type});
+  const v = $('preview'), size = v.videoWidth + ' x ' + v.videoHeight;
+  setMode('idle'); closeCamera();
+  if (!blob.size) { show('edit'); showError('That recording came out empty. Please try again.'); return; }
+  const d = new Date(), p = x => String(x).padStart(2, '0');
+  const name = 'take-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  file = new File([blob], name + (type.includes('mp4') ? '.mp4' : '.webm'), {type});
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(file);
+  $('playback').src = url;
+  $('info').textContent = size + ', ' + (file.size / 1e6).toFixed(1) + ' MB. Save it before you record again.';
+  show('review');
+}
+async function save() {
+  if (navigator.canShare && navigator.canShare({files:[file]})) {
+    try { await navigator.share({files:[file]}); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove();
+}
+function leaveReview(next) {
+  if (!confirm('Have you saved this video? It will be deleted from this page.')) return;
+  $('playback').pause(); $('playback').removeAttribute('src'); $('playback').load();
+  URL.revokeObjectURL(url); url = file = null;
+  next();
+}
+
+/* ---------- Buttons ---------- */
+$('script').value = state.script;
+$('script').addEventListener('input', e => { state.script = e.target.value; persist(); estimate(); showError(''); });
+$('open').onclick = openCamera;
+$('back').onclick = () => { scroll(false); $('settings').hidden = true; closeCamera(); show('edit'); };
+$('rec').onclick = () => mode === 'recording' ? stop() : mode === 'counting' ? cancelCount() : mode === 'idle' && begin();
+$('adjust').onclick = () => { $('settings').hidden = false; };
+$('done').onclick = () => { rewind(); $('settings').hidden = true; };
+$('test').onclick = () => { if (scrolling) rewind(); else { pos = 0; scroll(true); } };
+for (const k in units) $(k).addEventListener('input', e => { state[k] = +e.target.value; persist(); layout(); });
+$('save').onclick = save;
+$('retake').onclick = () => leaveReview(() => { show('edit'); openCamera(); });
+$('toscript').onclick = () => leaveReview(() => show('edit'));
+window.addEventListener('resize', () => { if (!$('camera').hidden) layout(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (mode === 'recording') stop(); else if (mode === 'counting') cancelCount(); }
+  else if (!$('camera').hidden) keepAwake();
+});
+window.addEventListener('beforeunload', e => { if (file) e.preventDefault(); });
+estimate();
+</script>
+</body>
+</html>
