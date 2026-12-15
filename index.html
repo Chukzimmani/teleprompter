@@ -14,7 +14,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:17px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
-button,textarea,input{font:inherit;color:inherit}
+button,textarea,input,select{font:inherit;color:inherit}
 button{border:0;border-radius:14px;min-height:48px;padding:0 18px;background:var(--panel);font-weight:600;touch-action:manipulation}
 button.main{background:var(--amber);color:#191200}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
@@ -29,7 +29,8 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 
 #camera{display:flex;justify-content:center;background:#000}
 #stage{position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);overflow:hidden;background:#111}
-#preview{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#preview{width:100%;height:100%;object-fit:cover}
+#preview.mirror{transform:scaleX(-1)}
 #prompt{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translateX(-50%);overflow:hidden;background:rgba(0,0,0,.6);border-radius:14px;touch-action:none;user-select:none;-webkit-user-select:none}
 #words{position:absolute;left:0;right:0;top:0;padding:0 16px;text-align:center;font-weight:600;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;will-change:transform}
 #marker{position:absolute;left:0;width:5px;background:var(--amber);border-radius:0 4px 4px 0}
@@ -41,6 +42,13 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 #rec i{width:56px;height:56px;border-radius:50%;background:var(--red);transition:all .15s}
 #rec.on i{width:28px;height:28px;border-radius:7px}
 #settings{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-radius:20px 20px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 18px);display:grid;gap:12px}
+#tab-script,#tab-camera{display:grid;gap:12px}
+#settings button:not(.main){background:#2b2b30}
+#settings [aria-pressed=true]{background:var(--amber)!important;color:#191200}
+.pick{display:grid;grid-template-columns:104px 1fr;align-items:center;font-size:15px}
+.pick .row{gap:8px}.pick button{padding:0 6px;min-height:44px}
+#mic{width:100%;min-width:0;height:44px;border:1px solid var(--line);border-radius:12px;background:#2b2b30;padding:0 10px}
+#active{margin:0;color:var(--dim);font-size:14px;min-height:1.45em;font-variant-numeric:tabular-nums}
 #settings label{display:grid;grid-template-columns:1fr auto;font-size:15px}
 #settings output{color:var(--amber);font-variant-numeric:tabular-nums}
 #settings input{grid-column:1/-1;width:100%;height:34px;margin:0;accent-color:var(--amber)}
@@ -75,11 +83,23 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
     <button id="adjust">Adjust</button>
   </div>
   <div id="settings" hidden>
+    <div class="row"><button id="show-script" aria-pressed="true">Script</button><button id="show-camera" aria-pressed="false">Camera</button></div>
+    <div id="tab-script">
     <label>Speed <output id="o-wpm"></output><input id="wpm" type="range" min="70" max="240" step="5"></label>
     <label>Text size <output id="o-size"></output><input id="size" type="range" min="18" max="48" step="1"></label>
     <label>Box width <output id="o-width"></output><input id="width" type="range" min="50" max="96" step="2"></label>
     <label>Box height <output id="o-height"></output><input id="height" type="range" min="15" max="60" step="1"></label>
     <label>Countdown <output id="o-delay"></output><input id="delay" type="range" min="0" max="10" step="1"></label>
+    </div>
+    <div id="tab-camera" hidden>
+      <div class="pick"><span>Camera</span><div class="row" data-set="facing"><button data-v="user">Front</button><button data-v="environment">Back</button></div></div>
+      <div class="pick"><span>Quality</span><div class="row" data-set="quality"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="2160">4K</button></div></div>
+      <div class="pick"><span>Frame rate</span><div class="row" data-set="fps"><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
+      <div class="pick" id="mic-row" hidden><span>Microphone</span><select id="mic" aria-label="Microphone"></select></div>
+      <div class="pick" id="light-row" hidden><span>Light</span><div class="row"><button id="light" aria-pressed="false">Off</button></div></div>
+      <label id="zoom-row" hidden>Zoom <output id="o-zoom"></output><input id="zoom" type="range"></label>
+      <p id="active" role="status"></p>
+    </div>
     <div class="row"><button id="test">Test scroll</button><button id="done" class="main">Done</button></div>
   </div>
 </section>
@@ -95,7 +115,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 'use strict';
 const $ = id => document.getElementById(id);
 const KEY = 'teleprompter-v1';
-const defaults = {script:'', wpm:140, size:28, width:80, height:30, delay:3};
+const defaults = {script:'', wpm:140, size:28, width:80, height:30, delay:3, facing:'user', quality:1080, fps:30, mic:''};
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
 const state = Object.assign({}, defaults, saved);
@@ -105,7 +125,7 @@ const units = {wpm:' words/min', size:' px', width:'%', height:'%', delay:' s'};
 let stream = null, recorder = null, file = null, url = null, wake = null;
 let mode = 'idle';            // idle, counting, recording, saving
 let pos = 0, maxPos = 0, scrolling = false, dragging = false, last = 0;
-let startedAt = 0, clockTimer = 0, countTimer = 0, opening = false;
+let startedAt = 0, clockTimer = 0, countTimer = 0, opening = false, switching = false, refused = false;
 
 const wordCount = () => (state.script.match(/\S+/g) || []).length;
 const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -186,18 +206,12 @@ async function openCamera() {
   try {
     if (!stream || stream.getTracks().some(t => t.readyState !== 'live')) {
       closeCamera();
-      // Phones rotate this to 1080 x 1920 when held upright.
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {facingMode:'user', width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30}},
-        audio: {echoCancellation:false}
-      });
-      stream.getTracks().forEach(t => t.addEventListener('ended', () => { if (mode === 'recording') stop(); }));
+      await startStream();
     }
-    $('preview').srcObject = stream;
     show('camera');
     setMode('idle');
     layout(); rewind();
-    $('preview').play().catch(() => {});
+    attach();
     keepAwake();
   } catch (e) {
     show('edit');
@@ -207,6 +221,78 @@ async function openCamera() {
       : 'The camera could not start. Close other apps that use it, then try again.');
   }
   opening = false; $('open').disabled = false;
+}
+async function startStream() {
+  const h = state.quality;
+  // Phones rotate this to a tall picture when held upright.
+  const ask = mic => navigator.mediaDevices.getUserMedia({
+    video: {facingMode:{ideal:state.facing}, width:{ideal:h * 16 / 9}, height:{ideal:h}, frameRate:{ideal:state.fps}},
+    audio: Object.assign({echoCancellation:false}, mic ? {deviceId:{exact:mic}} : {})
+  });
+  try { stream = await ask(state.mic); }
+  catch (e) {   // the saved microphone may be unplugged: use the phone's own
+    if (!state.mic || e.name === 'NotAllowedError') throw e;
+    stream = await ask(''); state.mic = '';
+  }
+  stream.getTracks().forEach(t => t.addEventListener('ended', () => { if (mode === 'recording') stop(); }));
+}
+function attach() {
+  const v = $('preview');
+  v.srcObject = stream;
+  v.classList.toggle('mirror', state.facing === 'user');
+  v.play().catch(() => {});
+  cameraPanel();
+}
+const videoTrack = () => stream && stream.getVideoTracks()[0];
+async function cameraPanel() {
+  for (const g of document.querySelectorAll('[data-set]'))
+    for (const b of g.children) b.setAttribute('aria-pressed', String(b.dataset.v === String(state[g.dataset.set])));
+  const t = videoTrack();
+  if (!t) return;
+  const can = t.getCapabilities ? t.getCapabilities() : {}, now = t.getSettings();
+  const zoomable = can.zoom && can.zoom.max > can.zoom.min;
+  $('zoom-row').hidden = !zoomable;
+  if (zoomable) {
+    $('zoom').min = can.zoom.min; $('zoom').max = Math.min(can.zoom.max, 5); $('zoom').step = 0.1;
+    $('zoom').value = now.zoom || 1; zoomText();
+  }
+  $('light-row').hidden = !can.torch;
+  $('light').setAttribute('aria-pressed', 'false'); $('light').textContent = 'Off';
+  showActive();
+  try {
+    const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId);
+    if (!stream) return;
+    const used = stream.getAudioTracks()[0].getSettings().deviceId;
+    $('mic').replaceChildren(...mics.map((d, i) => new Option(d.label || 'Microphone ' + (i + 1), d.deviceId, false, d.deviceId === used)));
+    $('mic-row').hidden = mics.length < 2;
+  } catch (e) {}
+}
+const zoomText = () => { $('o-zoom').textContent = (+$('zoom').value).toFixed(1) + 'x'; };
+function showActive() {
+  const t = videoTrack(), v = $('preview');
+  if (!t || !v.videoWidth || switching) return;
+  const f = Math.round(t.getSettings().frameRate || 0);
+  $('active').textContent = (refused ? 'That setting was not accepted. ' : '') + 'Your phone is giving ' + v.videoWidth + ' x ' + v.videoHeight + (f ? ' at ' + f + ' fps' : '');
+}
+async function change(key, value) {
+  if (switching || mode !== 'idle' || state[key] === value) return;
+  const before = state[key];
+  switching = true; state[key] = value;
+  $('active').textContent = 'Changing camera settings';
+  let failed = false;
+  const restart = () => { stream && stream.getTracks().forEach(t => t.stop()); stream = null; return startStream(); };
+  try { await restart(); }
+  catch (e) {
+    failed = true; state[key] = before;
+    try { await restart(); } catch (e2) {
+      switching = false; $('settings').hidden = true; tab('script'); closeCamera(); show('edit');
+      showError('The camera stopped. Tap Open camera to start it again.');
+      return;
+    }
+  }
+  switching = false; refused = failed;
+  if ($('camera').hidden) { closeCamera(); return; }   // left the camera screen while it was changing
+  persist(); attach();
 }
 function closeCamera() {
   if (stream) stream.getTracks().forEach(t => t.stop());
@@ -228,6 +314,8 @@ function setMode(m) {
   $('count').hidden = m !== 'counting';
 }
 function begin() {
+  if (switching) return;
+  tab('script');
   $('settings').hidden = true; rewind();
   let n = state.delay;
   if (!n) return record();
@@ -242,7 +330,7 @@ function record() {
   const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
   const chunks = [];
   try {
-    recorder = new MediaRecorder(stream, Object.assign({videoBitsPerSecond:12e6, audioBitsPerSecond:192e3}, type ? {mimeType:type} : {}));
+    recorder = new MediaRecorder(stream, Object.assign({videoBitsPerSecond:({720:6e6, 1080:12e6, 2160:35e6}[state.quality] || 12e6) * (state.fps > 30 ? 1.5 : 1), audioBitsPerSecond:192e3}, type ? {mimeType:type} : {}));
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => finish(chunks);
     recorder.start();
@@ -299,9 +387,34 @@ $('open').onclick = openCamera;
 $('back').onclick = () => { scroll(false); $('settings').hidden = true; closeCamera(); show('edit'); };
 $('rec').onclick = () => mode === 'recording' ? stop() : mode === 'counting' ? cancelCount() : mode === 'idle' && begin();
 $('adjust').onclick = () => { $('settings').hidden = false; };
-$('done').onclick = () => { rewind(); $('settings').hidden = true; };
+$('done').onclick = () => { tab('script'); rewind(); $('settings').hidden = true; };
 $('test').onclick = () => { if (scrolling) rewind(); else { pos = 0; scroll(true); } };
 for (const k in units) $(k).addEventListener('input', e => { state[k] = +e.target.value; persist(); layout(); });
+function tab(name) {
+  for (const k of ['script', 'camera']) { $('tab-' + k).hidden = k !== name; $('show-' + k).setAttribute('aria-pressed', String(k === name)); }
+  if (name === 'camera') rewind();
+  $('test').hidden = name === 'camera';
+  $('prompt').style.visibility = name === 'camera' ? 'hidden' : '';   // keep the face visible
+}
+$('show-script').onclick = () => tab('script');
+$('show-camera').onclick = () => tab('camera');
+for (const g of document.querySelectorAll('[data-set]'))
+  g.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b) change(g.dataset.set, g.dataset.set === 'facing' ? b.dataset.v : +b.dataset.v);
+  });
+$('mic').addEventListener('change', e => change('mic', e.target.value));
+$('zoom').addEventListener('input', () => {
+  zoomText();
+  const t = videoTrack();
+  if (t) t.applyConstraints({advanced:[{zoom:+$('zoom').value}]}).catch(() => {});
+});
+$('light').onclick = async () => {
+  const on = $('light').getAttribute('aria-pressed') !== 'true', t = videoTrack();
+  try { await t.applyConstraints({advanced:[{torch:on}]}); } catch (e) { return; }
+  $('light').setAttribute('aria-pressed', String(on)); $('light').textContent = on ? 'On' : 'Off';
+};
+for (const ev of ['loadedmetadata', 'resize']) $('preview').addEventListener(ev, showActive);
 $('save').onclick = save;
 $('retake').onclick = () => leaveReview(() => { show('edit'); openCamera(); });
 $('toscript').onclick = () => leaveReview(() => show('edit'));
