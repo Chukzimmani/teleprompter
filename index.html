@@ -25,7 +25,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 #script{flex:1;min-height:0;width:100%;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:14px;font-size:18px}
 #script::placeholder{color:var(--dim)}
 #estimate{color:var(--dim);font-size:15px;margin:0;font-variant-numeric:tabular-nums}
-#error{background:#3a1715;border-radius:12px;padding:12px 14px;margin:0;font-size:15px}
+#error,#frozen{background:#3a1715;border-radius:12px;padding:12px 14px;margin:0;font-size:15px}
 
 #camera{display:flex;justify-content:center;background:#000}
 #stage{position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);overflow:hidden;background:#111}
@@ -106,6 +106,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 
 <section id="review" class="screen" hidden>
   <video id="playback" controls playsinline></video>
+  <p id="frozen" role="alert" hidden></p>
   <p id="info"></p>
   <button id="save" class="main">Save or share video</button>
   <div class="row"><button id="retake">Record again</button><button id="toscript">Edit script</button></div>
@@ -327,13 +328,15 @@ function begin() {
 }
 function cancelCount() { clearInterval(countTimer); setMode('idle'); }
 function record() {
-  const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+  const type = ['video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
   const chunks = [];
   try {
     recorder = new MediaRecorder(stream, Object.assign({videoBitsPerSecond:({720:6e6, 1080:12e6, 2160:35e6}[state.quality] || 12e6) * (state.fps > 30 ? 1.5 : 1), audioBitsPerSecond:192e3}, type ? {mimeType:type} : {}));
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => finish(chunks);
-    recorder.start();
+    // The one-second slices matter: without them iPhones drop the picture after about 15 seconds
+    // and keep only the sound (WebKit bug 315091).
+    recorder.start(1000);
   } catch (e) {
     setMode('idle'); closeCamera(); show('edit');
     showError('Recording could not start in this browser. Update your phone, then try again.');
@@ -349,13 +352,104 @@ function stop() {
   clearInterval(clockTimer); scroll(false); setMode('saving');
   if (recorder.state !== 'inactive') recorder.stop();
 }
-function finish(chunks) {
+/* Reads the frame times of an MP4. Repairs absurd frame lengths that some iPhones write,
+   and reports where the picture freezes. Loads only the small index boxes, not the whole video. */
+async function checkVideo(blob) {
+  const read = async (from, to) => new DataView(await blob.slice(from, to).arrayBuffer());
+  const name = (d, p) => String.fromCharCode(d.getUint8(p), d.getUint8(p + 1), d.getUint8(p + 2), d.getUint8(p + 3));
+  const u64 = (d, p) => d.getUint32(p) * 4294967296 + d.getUint32(p + 4);
+  function* boxes(d, from, to) {
+    for (let p = from; p + 8 <= to;) {
+      let size = d.getUint32(p), top = 8;
+      if (size === 1) { size = u64(d, p + 8); top = 16; }
+      if (!size) size = to - p;
+      if (size < top) return;
+      yield {type:name(d, p + 4), from:p + top, to:Math.min(p + size, to)};
+      p += size;
+    }
+  }
+  const kid = (d, b, type) => { for (const k of boxes(d, b.from, b.to)) if (k.type === type) return k; };
+  const tracks = {}, bad = [];
+  const add = (t, dur) => {
+    if (dur / t.scale > 1.5 && t.hold === null) t.hold = t.time / t.scale;
+    t.time += dur; t.frames++;
+  };
+  for (let at = 0; at + 8 <= blob.size;) {
+    const h = await read(at, at + 16);
+    let size = h.getUint32(0);
+    if (size === 1) size = u64(h, 8);
+    if (!size) size = blob.size - at;
+    if (size < 8) break;
+    const type = name(h, 4);
+    if (type === 'moov') {
+      const d = await read(at, at + size), root = {from:8, to:d.byteLength};
+      for (const trak of boxes(d, root.from, root.to)) {
+        if (trak.type !== 'trak') continue;
+        const tk = kid(d, trak, 'tkhd'), mdia = kid(d, trak, 'mdia'), md = kid(d, mdia, 'mdhd');
+        const t = tracks[d.getUint32(tk.from + (d.getUint8(tk.from) ? 20 : 12))] = {
+          kind:name(d, kid(d, mdia, 'hdlr').from + 8), scale:d.getUint32(md.from + (d.getUint8(md.from) ? 20 : 12)),
+          time:0, frames:0, hold:null, usual:0, last:0};
+        const stts = kid(d, kid(d, kid(d, mdia, 'minf'), 'stbl'), 'stts');
+        for (let i = 0, n = d.getUint32(stts.from + 4); i < n; i++)
+          for (let k = d.getUint32(stts.from + 8 + i * 8), dur = d.getUint32(stts.from + 12 + i * 8); k > 0; k--) add(t, dur);
+      }
+      const mvex = kid(d, root, 'mvex');
+      if (mvex) for (const x of boxes(d, mvex.from, mvex.to))
+        if (x.type === 'trex' && tracks[d.getUint32(x.from + 4)]) tracks[d.getUint32(x.from + 4)].usual = d.getUint32(x.from + 12);
+    } else if (type === 'moof') {
+      const d = await read(at, at + size);
+      for (const traf of boxes(d, 8, d.byteLength)) {
+        if (traf.type !== 'traf') continue;
+        const tf = kid(d, traf, 'tfhd'), ff = d.getUint32(tf.from) & 0xffffff, t = tracks[d.getUint32(tf.from + 4)];
+        if (!t) continue;
+        const usual = ff & 8 ? d.getUint32(tf.from + 8 + (ff & 1 ? 8 : 0) + (ff & 2 ? 4 : 0)) : t.usual;
+        const dt = kid(d, traf, 'tfdt');
+        if (dt) {
+          const start = d.getUint8(dt.from) ? u64(d, dt.from + 4) : d.getUint32(dt.from + 4);
+          if (t.frames && (start - t.time) / t.scale > 1.5 && t.hold === null) t.hold = t.time / t.scale;
+          t.time = start;
+        }
+        for (const run of boxes(d, traf.from, traf.to)) {
+          if (run.type !== 'trun') continue;
+          const f = d.getUint32(run.from) & 0xffffff, n = d.getUint32(run.from + 4);
+          let p = run.from + 8 + (f & 1 ? 4 : 0) + (f & 4 ? 4 : 0);
+          const step = (f & 0x100 ? 4 : 0) + (f & 0x200 ? 4 : 0) + (f & 0x400 ? 4 : 0) + (f & 0x800 ? 4 : 0);
+          for (let i = 0; i < n; i++, p += step) {
+            let dur = f & 0x100 ? d.getUint32(p) : usual;
+            if (dur > 0x7fffffff) { dur = t.last || Math.round(t.scale / 30); if (f & 0x100) bad.push([at + p, dur]); }
+            t.last = dur; add(t, dur);
+          }
+        }
+      }
+    }
+    at += size;
+  }
+  const all = Object.values(tracks), v = all.find(t => t.kind === 'vide'), a = all.find(t => t.kind === 'soun');
+  let freeze = null;
+  if (v && v.frames) {
+    freeze = v.hold;
+    if (freeze === null && a && a.time / a.scale - v.time / v.scale > 1.5) freeze = v.time / v.scale;
+  }
+  if (bad.length) {
+    const parts = []; let from = 0;
+    for (const [p, dur] of bad) {
+      const n = new Uint8Array(4); new DataView(n.buffer).setUint32(0, dur);
+      parts.push(blob.slice(from, p), n); from = p + 4;
+    }
+    blob = new Blob([...parts, blob.slice(from)], {type:blob.type});
+  }
+  return {blob, freeze, repaired:bad.length};
+}
+async function finish(chunks) {
   clearInterval(clockTimer); scroll(false);
   const type = (recorder.mimeType || 'video/mp4').split(';')[0];
-  const blob = new Blob(chunks, {type});
+  let blob = new Blob(chunks, {type}), freeze = null;
   const v = $('preview'), size = v.videoWidth + ' x ' + v.videoHeight;
   setMode('idle'); closeCamera();
   if (!blob.size) { show('edit'); showError('That recording came out empty. Please try again.'); return; }
+  if (type.includes('mp4')) {
+    try { ({blob, freeze} = await checkVideo(blob)); } catch (e) { console.warn('Could not check the video', e); }
+  }
   const d = new Date(), p = x => String(x).padStart(2, '0');
   const name = 'take-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
   file = new File([blob], name + (type.includes('mp4') ? '.mp4' : '.webm'), {type});
@@ -363,6 +457,8 @@ function finish(chunks) {
   url = URL.createObjectURL(file);
   $('playback').src = url;
   $('info').textContent = size + ', ' + (file.size / 1e6).toFixed(1) + ' MB. Save it before you record again.';
+  $('frozen').hidden = freeze === null;
+  if (freeze !== null) $('frozen').textContent = 'The picture freezes at ' + mmss(freeze) + ' in this take, although the sound carries on. Please record it again.';
   show('review');
 }
 async function save() {
