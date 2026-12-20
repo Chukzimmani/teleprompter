@@ -48,6 +48,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 .pick{display:grid;grid-template-columns:104px 1fr;align-items:center;font-size:15px}
 .pick .row{gap:8px}.pick button{padding:0 6px;min-height:44px}
 #mic{width:100%;min-width:0;height:44px;border:1px solid var(--line);border-radius:12px;background:#2b2b30;padding:0 10px}
+.hint{margin:-4px 0 0 104px;color:var(--dim);font-size:13px;line-height:1.35}
 #active{margin:0;color:var(--dim);font-size:14px;min-height:1.45em;font-variant-numeric:tabular-nums}
 #settings label{display:grid;grid-template-columns:1fr auto;font-size:15px}
 #settings output{color:var(--amber);font-variant-numeric:tabular-nums}
@@ -94,6 +95,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
     <div id="tab-camera" hidden>
       <div class="pick"><span>Camera</span><div class="row" data-set="facing"><button data-v="user">Front</button><button data-v="environment">Back</button></div></div>
       <div class="pick"><span>Quality</span><div class="row" data-set="quality"><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="2160">4K</button></div></div>
+      <p class="hint">Apple's Portrait blur in Control Center only works at 1080p or lower.</p>
       <div class="pick"><span>Frame rate</span><div class="row" data-set="fps"><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
       <div class="pick" id="mic-row" hidden><span>Microphone</span><select id="mic" aria-label="Microphone"></select></div>
       <div class="pick" id="light-row" hidden><span>Light</span><div class="row"><button id="light" aria-pressed="false">Off</button></div></div>
