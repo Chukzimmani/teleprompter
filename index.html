@@ -3,10 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Teleprompter">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="theme-color" content="#0b0b0c">
 <title>Teleprompter</title>
 <style>
@@ -25,6 +22,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 #script{flex:1;min-height:0;width:100%;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:14px;font-size:18px}
 #script::placeholder{color:var(--dim)}
 #estimate{color:var(--dim);font-size:15px;margin:0;font-variant-numeric:tabular-nums}
+#standalone{background:#3a2c10;border-radius:12px;padding:12px 14px;margin:0;font-size:15px}
 #error,#frozen{background:#3a1715;border-radius:12px;padding:12px 14px;margin:0;font-size:15px}
 
 #camera{display:flex;justify-content:center;background:#000}
@@ -68,6 +66,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
   <textarea id="script" aria-label="Your script" placeholder="Paste or type your script here"></textarea>
   <p id="estimate"></p>
   <p id="error" role="alert" hidden></p>
+  <p id="standalone" hidden>You opened the old Home Screen icon, so Apple's Portrait blur will not work here. Delete this icon, open the app in Safari, and add it again with Open as Web App turned off.</p>
   <button id="open" class="main">Open camera</button>
 </main>
 
@@ -522,6 +521,7 @@ document.addEventListener('visibilitychange', () => {
   else if (!$('camera').hidden) keepAwake();
 });
 window.addEventListener('beforeunload', e => { if (file) e.preventDefault(); });
+if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('standalone').hidden = false;
 estimate();
 </script>
 </body>
